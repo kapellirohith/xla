@@ -104,6 +104,13 @@ SpecialCaseCopyPolicy GetSpecialCaseCopyPolicy(const CallGraphNode& node,
   if (computation == module->entry_computation()) {
     policy.copy_parameters_and_constants = true;
     policy.copy_root_replicated_buffers = true;
+  } else {
+    for (const CallSite& caller_callsite : node.caller_callsites()) {
+      if (caller_callsite.instruction()->opcode() == HloOpcode::kConditional) {
+        policy.copy_root_replicated_buffers = true;
+        break;
+      }
+    }
   }
   return policy;
 }
@@ -1421,6 +1428,7 @@ absl::Status CopyInsertion::RemoveUnnecessaryCopies(
     HloModule* module,
     const absl::flat_hash_set<absl::string_view>& execution_threads,
     bool insert_post_scheduling_control_dependencies) {
+  LOG(ERROR) << "HLO MODULE BEFORE COPY REMOVAL:\n" << module->ToString();
   XLA_VLOG_LINES(
       4, module->ToString(HloPrintOptions().set_syntax_sugar_async_ops(false)));
 
