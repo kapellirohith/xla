@@ -210,6 +210,26 @@ class LowerDotScaled
                                rhs_dot_elem_type.status().message()));
     }
 
+    auto is_valid_scale_type = [](Value scale) {
+      if (!scale) return true;
+      Type type = scale.getType();
+      if (auto shaped_type = mlir::dyn_cast<ShapedType>(type)) {
+        type = shaped_type.getElementType();
+      }
+      return type.isBF16() || type.isInteger(8) ||
+             mlir::isa<Float8E4M3FNType, Float8E5M2Type, Float8E8M0FNUType,
+                       Float8E4M3FNUZType, Float8E5M2FNUZType>(type);
+    };
+
+    if (!is_valid_scale_type(op.getLhsScale())) {
+      return rewriter.notifyMatchFailure(
+          op_loc, "LHS scale element type must be float or int8.");
+    }
+    if (!is_valid_scale_type(op.getRhsScale())) {
+      return rewriter.notifyMatchFailure(
+          op_loc, "RHS scale element type must be float or int8.");
+    }
+
     rewriter.setInsertionPoint(add_op);
     ttir::DotScaledOp triton_dot_scaled_op = ttir::DotScaledOp::create(
         rewriter, op.getLoc(), accumulator.getType(), op.getLhs(), op.getRhs(),
@@ -234,6 +254,15 @@ class XTileLowerToTritonPass
           mlir_context);
       if (mlir::failed(mlir::applyPatternsGreedily(getOperation(),
                                                    std::move(patterns)))) {
+        return signalPassFailure();
+      }
+      if (getOperation()
+              ->walk([](::xla::xtile::DotScaledOp op) {
+                return mlir::WalkResult::interrupt();
+              })
+              .wasInterrupted()) {
+        getOperation()->emitError(
+            "Failed to lower all xtile.dot_scaled operations to Triton.");
         return signalPassFailure();
       }
     }

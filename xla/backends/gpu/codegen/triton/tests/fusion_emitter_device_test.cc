@@ -2764,6 +2764,88 @@ ENTRY e {
       std::move(optimized_module), ErrorSpec{/*aabs=*/1e-3, /*arel=*/1e-3}));
 }
 
+TEST_P(TritonScaledDotTest, ScaledDotWithS8Scale) {
+  if (!GetCudaComputeCapability().IsAtLeastHopper()) {
+    GTEST_SKIP()
+        << "ScaledDot with Triton requires Hopper or newer architecture.";
+  }
+  constexpr absl::string_view kHloText = R"hlo(
+HloModule S8ScaledDot
+
+ENTRY e {
+  lhs = f8e4m3fn[128,128] parameter(0)
+  rhs = f8e4m3fn[128,256] parameter(2)
+  lhs_scale = s8[128,4] parameter(1)
+  rhs_scale = s8[4,256] parameter(3)
+  ROOT _ = bf16[128,256]{1,0} scaled-dot(lhs, rhs, lhs_scale, rhs_scale),
+    lhs_contracting_dims={1},
+    rhs_contracting_dims={0},
+    backend_config={sizes:[16]}
+}
+)hlo";
+
+  ASSERT_OK_AND_ASSIGN(auto optimized_module, GetOptimizedModule(kHloText));
+
+  // Verify HLO fusion
+  constexpr absl::string_view kExpectedOptimizedHLO = R"(
+    CHECK: fusion
+    CHECK: ROOT {{.*}} scaled-dot
+    CHECK: ENTRY
+    CHECK: __triton_nested_gemm_fusion
+  )";
+  EXPECT_THAT(RunFileCheck(optimized_module->ToString(), kExpectedOptimizedHLO),
+              absl_testing::IsOkAndHolds(true));
+
+  // Verify Triton IR
+  HloComputation* scaled_dot_computation = GetFirstComputationWithInstruction(
+      *optimized_module, HloOpcode::kScaledDot);
+  constexpr absl::string_view kExpectedTritonIr = R"(
+      CHECK: tt.dot_scaled
+      CHECK: tensor<128x4xi8>
+  )";
+  EXPECT_THAT(CreateTritonIrAndFileCheckForDot(*scaled_dot_computation,
+                                               kExpectedTritonIr),
+              IsOk());
+
+  // Execute on GPU hardware and compare with reference
+  EXPECT_TRUE(RunAndCompareNoHloPasses(
+      std::move(optimized_module), ErrorSpec{/*aabs=*/1e-3, /*arel=*/1e-3}));
+}
+
+TEST_P(TritonScaledDotTest, ScaledDotWithBF16Scale) {
+  if (!GetCudaComputeCapability().IsAtLeastHopper()) {
+    GTEST_SKIP()
+        << "ScaledDot with Triton requires Hopper or newer architecture.";
+  }
+  constexpr absl::string_view kHloText = R"hlo(
+HloModule BF16ScaledDot
+
+ENTRY e {
+  lhs = f8e4m3fn[128,128] parameter(0)
+  rhs = f8e4m3fn[128,256] parameter(2)
+  lhs_scale = bf16[128,4] parameter(1)
+  rhs_scale = bf16[4,256] parameter(3)
+  ROOT _ = bf16[128,256]{1,0} scaled-dot(lhs, rhs, lhs_scale, rhs_scale),
+    lhs_contracting_dims={1},
+    rhs_contracting_dims={0},
+    backend_config={sizes:[16]}
+}
+)hlo";
+
+  ASSERT_OK_AND_ASSIGN(auto optimized_module, GetOptimizedModule(kHloText));
+
+  // Verify Triton IR contains tt.dot_scaled with bf16 scale tensor
+  HloComputation* scaled_dot_computation = GetFirstComputationWithInstruction(
+      *optimized_module, HloOpcode::kScaledDot);
+  constexpr absl::string_view kExpectedTritonIr = R"(
+      CHECK: tt.dot_scaled
+      CHECK: tensor<128x4xbf16>
+  )";
+  EXPECT_THAT(CreateTritonIrAndFileCheckForDot(*scaled_dot_computation,
+                                               kExpectedTritonIr),
+              IsOk());
+}
+
 }  // namespace
 }  // namespace gpu
 }  // namespace xla

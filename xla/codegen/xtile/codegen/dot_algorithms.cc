@@ -80,13 +80,19 @@ absl::StatusOr<Value> ScaledDot(mlir::ImplicitLocOpBuilder& b,
   mlir::Type lhs_dot_elem_type = getElementTypeOrSelf(operands.lhs.getType());
   mlir::Type rhs_dot_elem_type = getElementTypeOrSelf(operands.rhs.getType());
 
-  Value lhs_scale;
-  if (lhs_dot_elem_type != b.getBF16Type()) {
+  Value lhs_scale = operands.lhs_scale;
+  if (lhs_dot_elem_type != b.getBF16Type() &&
+      getElementTypeOrSelf(operands.lhs_scale.getType())
+              .getIntOrFloatBitWidth() == 8) {
     lhs_scale = Bitcast(b, operands.lhs_scale, b.getI8Type());
   }
-  Value rhs_scale;
-  if (rhs_dot_elem_type != b.getBF16Type()) {
-    rhs_scale = Bitcast(b, operands.rhs_scale, b.getI8Type());
+  Value rhs_scale = operands.rhs_scale;
+  if (rhs_scale) {
+    if (rhs_dot_elem_type != b.getBF16Type() &&
+        getElementTypeOrSelf(operands.rhs_scale.getType())
+                .getIntOrFloatBitWidth() == 8) {
+      rhs_scale = Bitcast(b, operands.rhs_scale, b.getI8Type());
+    }
     auto rhs_scale_type = mlir::cast<mlir::ShapedType>(rhs_scale.getType());
     int64_t rank = rhs_scale_type.getRank();
     CHECK_GE(rank, 2) << "RHS scale must be at least rank 2 for scaled dot.";
