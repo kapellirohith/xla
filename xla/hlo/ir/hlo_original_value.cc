@@ -178,6 +178,18 @@ std::shared_ptr<OriginalValue> OriginalValue::FromProto(
   }
   std::vector<std::pair<ShapeIndex, std::optional<OriginalArray>>> nodes;
   for (const auto& leaf : original_value_proto.elements()) {
+    for (int64_t idx : leaf.shape_index()) {
+      if (idx < 0) {
+        return nullptr;
+      }
+    }
+    if (leaf.has_original_array()) {
+      for (int64_t idx : leaf.original_array().shape_index()) {
+        if (idx < 0) {
+          return nullptr;
+        }
+      }
+    }
     ShapeIndex index(leaf.shape_index());
     if (leaf.has_original_array()) {
       nodes.emplace_back(index,
