@@ -370,6 +370,37 @@ xla_cc_test(
 )
 
 cc_library(
+    name = "collective_overlap_hoister",
+    srcs = ["collective_overlap_hoister.cc"],
+    hdrs = ["collective_overlap_hoister.h"],
+    deps = [
+        "//xla/hlo/analysis:hlo_reachability",
+        "//xla/hlo/ir:hlo",
+        "//xla/hlo/pass:hlo_pass",
+        "//xla/tsl/platform:status_macros",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/container:flat_hash_set",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+xla_cc_test(
+    name = "collective_overlap_hoister_test",
+    srcs = ["collective_overlap_hoister_test.cc"],
+    deps = [
+        ":collective_overlap_hoister",
+        "//xla/hlo/ir:hlo",
+        "//xla/hlo/testlib:hlo_hardware_independent_test_base",
+        "//xla/tests:xla_internal_test_main",
+        "//xla/tsl/platform:statusor",
+        "@com_google_absl//absl/algorithm:container",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "partition_assignment",
     srcs = [
         "partition_assignment.cc",
