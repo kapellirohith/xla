@@ -1104,6 +1104,14 @@ class MsaAlgorithm : public GlobalDecreasingSizeBestFitHeap<HloValue> {
       int64_t extra_async_copy_limit = 0,
       int64_t num_additional_copies = 1) const;
 
+  // Returns an estimate in [0, 1] of how fragmented the alternate memory free
+  // space is over the logical time window [start_time, end_time]. The chunks
+  // committed so far that overlap the window are merged, the free gaps between
+  // them are measured, and the result is 1 - largest_free_gap / total_free (0
+  // when the free space is one contiguous region, approaching 1 as it
+  // splinters into many small chunks).
+  float GetFragmentationCost(int64_t start_time, int64_t end_time) const;
+
   // Exports the allocations for repacking and puts them into the vector in the
   // parameter.
   void ExportAllocationsForRepacking(

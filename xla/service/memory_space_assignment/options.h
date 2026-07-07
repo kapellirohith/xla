@@ -293,6 +293,15 @@ struct Options {
   // greater than 0, repacker must be non-nullptr.
   int64_t max_repacks = 0;
 
+  // If greater than 0, prefetch start-time selection is biased away from time
+  // windows in which the alternate memory free space is fragmented, using
+  // fragmentation statistics computed from the chunks committed so far. The
+  // penalty added to the interval-distance objective for a candidate start
+  // time is weight * async_copy_elapsed * fragmentation, where fragmentation
+  // is in [0, 1]. Zero disables the bias and preserves the previous behavior
+  // exactly.
+  float fragmentation_penalty_weight = 0.0f;
+
   // The repacking algorithm to reduce fragmentation. Must be non-null if
   // max_repacks is greater than 0.
   MemorySpaceAssignmentRepacker* repacker = nullptr;

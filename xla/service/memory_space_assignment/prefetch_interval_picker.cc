@@ -298,25 +298,42 @@ int64_t CostAnalysisPrefetchIntervalPicker::PreferredPrefetchStartTime(
     const Shape& shape, int64_t earliest_prefetch_start_time,
     int64_t latest_prefetch_start_time, int64_t prefetch_end_time) const {
   // Between the earliest and latest prefetch interval, find the interval
-  // closest to the preferred interval and start iterating from there.
+  // closest to the preferred interval and start iterating from there. If a
+  // fragmentation penalty is installed, the objective additionally penalizes
+  // start times whose occupancy window would land in fragmented free space,
+  // scaled by the async copy elapsed so the penalty is comparable to the
+  // interval-distance term.
   float async_copy_elapsed = cost_analysis_.GetAsyncCopyElapsed(
       size_override_ ? *size_override_
                      : cost_analysis_.GetShapeSizeBytes(shape));
   int64_t preferred_prefetch_start_time = earliest_prefetch_start_time;
   float preferred_interval =
       preferred_overlap_to_async_copy_ratio_ * async_copy_elapsed;
-  float best_interval = GetLogicalIntervalElapsed(earliest_prefetch_start_time,
-                                                  prefetch_end_time);
+  auto score_for = [&](int64_t prefetch_start_time, float interval) {
+    float score = std::abs(preferred_interval - interval);
+    if (fragmentation_cost_fn_ != nullptr &&
+        fragmentation_penalty_weight_ > 0.0f) {
+      score += fragmentation_penalty_weight_ * async_copy_elapsed *
+               fragmentation_cost_fn_(prefetch_start_time, prefetch_end_time);
+    }
+    return score;
+  };
+  float best_score =
+      score_for(earliest_prefetch_start_time,
+                GetLogicalIntervalElapsed(earliest_prefetch_start_time,
+                                          prefetch_end_time));
   int end_nest_level = computation_nest_level_[prefetch_end_time];
   for (int64_t prefetch_start_time = earliest_prefetch_start_time + 1;
        prefetch_start_time <= latest_prefetch_start_time;
        ++prefetch_start_time) {
+    if (computation_nest_level_[prefetch_start_time] != end_nest_level) {
+      continue;
+    }
     float interval =
         GetLogicalIntervalElapsed(prefetch_start_time, prefetch_end_time);
-    if (computation_nest_level_[prefetch_start_time] == end_nest_level &&
-        std::abs(preferred_interval - interval) <
-            std::abs(preferred_interval - best_interval)) {
-      best_interval = interval;
+    float score = score_for(prefetch_start_time, interval);
+    if (score < best_score) {
+      best_score = score;
       preferred_prefetch_start_time = prefetch_start_time;
     }
   }

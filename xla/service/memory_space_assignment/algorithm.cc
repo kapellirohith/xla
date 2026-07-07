@@ -547,6 +547,50 @@ MsaAlgorithm::MsaAlgorithm(HloModule* module, AllocationSequence* allocations,
   }
   prefetch_async_copy_resource_ = AsynchronousCopyResource(initial_resources);
   eviction_async_copy_resource_ = AsynchronousCopyResource(initial_resources);
+
+  if (options_.fragmentation_penalty_weight > 0.0f &&
+      options_.prefetch_interval_picker != nullptr) {
+    options_.prefetch_interval_picker->SetFragmentationPenalty(
+        [this](int64_t start_time, int64_t end_time) {
+          return GetFragmentationCost(start_time, end_time);
+        },
+        options_.fragmentation_penalty_weight);
+  }
+}
+
+float MsaAlgorithm::GetFragmentationCost(int64_t start_time,
+                                         int64_t end_time) const {
+  const int64_t heap_size = available_heap_size();
+  if (heap_size <= 0) {
+    return 0.0f;
+  }
+  std::vector<Chunk> occupied =
+      interval_tree_.ChunksOverlappingInTime(start_time, end_time);
+  if (occupied.empty()) {
+    return 0.0f;
+  }
+  absl::c_sort(occupied, [](const Chunk& a, const Chunk& b) {
+    return a.offset < b.offset;
+  });
+  int64_t total_free = 0;
+  int64_t largest_free = 0;
+  int64_t cursor = 0;
+  auto add_free_gap_up_to = [&](int64_t gap_end) {
+    if (gap_end > cursor) {
+      const int64_t gap = gap_end - cursor;
+      total_free += gap;
+      largest_free = std::max(largest_free, gap);
+    }
+  };
+  for (const Chunk& chunk : occupied) {
+    add_free_gap_up_to(std::min(chunk.offset, heap_size));
+    cursor = std::max(cursor, chunk.chunk_end());
+  }
+  add_free_gap_up_to(heap_size);
+  if (total_free <= 0) {
+    return 1.0f;
+  }
+  return 1.0f - static_cast<float>(largest_free) / static_cast<float>(total_free);
 }
 
 void MsaAlgorithm::CreateAllocationValues(

@@ -17,8 +17,10 @@ limitations under the License.
 #define XLA_SERVICE_MEMORY_SPACE_ASSIGNMENT_PREFETCH_INTERVAL_PICKER_H_
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -101,6 +103,19 @@ class PrefetchIntervalPicker {
   }
   int retry_number() const { return retry_number_; }
 
+  // Installs a callback that estimates how fragmented the alternate memory
+  // free space is over a logical time window, as a value in [0, 1] (0: one
+  // contiguous free region, approaching 1: free space splintered into many
+  // small chunks). When set with a positive weight, pickers may bias the
+  // prefetch start time away from windows with high fragmentation. A null
+  // callback or zero weight preserves the unbiased behavior.
+  void SetFragmentationPenalty(
+      std::function<float(int64_t, int64_t)> fragmentation_cost_fn,
+      float weight) {
+    fragmentation_cost_fn_ = std::move(fragmentation_cost_fn);
+    fragmentation_penalty_weight_ = weight;
+  }
+
   // Returns a debug string for the current state of the prefetch interval
   // picker.
   virtual std::string ToDebugString() const = 0;
@@ -123,6 +138,8 @@ class PrefetchIntervalPicker {
   const absl::flat_hash_map<const HloInstruction*, int64_t>*
       instruction_schedule_ = nullptr;
   int retry_number_ = 0;
+  std::function<float(int64_t, int64_t)> fragmentation_cost_fn_ = nullptr;
+  float fragmentation_penalty_weight_ = 0.0f;
 };
 
 // Prefetch interval picker that uses instruction count to overlap asynchronous

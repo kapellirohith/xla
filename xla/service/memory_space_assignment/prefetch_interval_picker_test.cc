@@ -15,6 +15,7 @@ limitations under the License.
 
 #include "xla/service/memory_space_assignment/prefetch_interval_picker.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -132,6 +133,88 @@ TEST_F(CostAnalysisPrefetchIntervalPickerTest, PrefetchIntervalOrder) {
   interval_picker.Begin(use, /*start_time=*/19, /*end_time=*/22, std::nullopt);
   LOG(INFO) << interval_picker.ToDebugString();
   EXPECT_TRUE(interval_picker.Done());
+}
+
+TEST_F(CostAnalysisPrefetchIntervalPickerTest,
+       FragmentationPenaltyShiftsPreferredStartTime) {
+  absl::string_view hlo_string = R"(
+  HloModule bug, is_scheduled=true
+
+  ENTRY Entry {
+    param0 = f32[2,4] parameter(0)
+    a = f32[2,4] negate(param0)
+    b = f32[2,4] negate(a)
+    c = f32[2,4] negate(b)
+    d = f32[2,4] negate(c)
+    e = f32[2,4] negate(d)
+    f = f32[2,4] negate(e)
+    g = f32[2,4] negate(f)
+    h = f32[2,4] negate(g)
+    i = f32[2,4] negate(h)
+    j = f32[2,4] negate(i)
+    k = f32[2,4] negate(j)
+    l = f32[2,4] negate(k)
+    m = f32[2,4] negate(l)
+    n = f32[2,4] negate(m)
+    o = f32[2,4] negate(n)
+    p = f32[2,4] negate(o)
+    q = f32[2,4] negate(p)
+    r = f32[2,4] negate(q)
+    s = f32[2,4] negate(r)
+    t = f32[2,4] negate(s)
+    u = f32[2,4] negate(t)
+    ROOT v = f32[2,4] add(u, param0)
+  }
+  )";
+  TF_ASSERT_OK_AND_ASSIGN(auto module,
+                          ParseAndReturnVerifiedModule(hlo_string));
+
+  HloCostAnalysis hlo_cost_analysis;
+  auto hlo_cost_analysis_wrapper =
+      std::make_unique<HloCostAnalysisWithAcceptState>(hlo_cost_analysis);
+  auto op_cost_manager = std::make_unique<OpCostManager>(
+      OpCostManager::Options{
+          /*enable_cache=*/false,
+          /*enable_analysis_logging=*/false,
+      },
+      OpCostManager::CalculationNode::CreateLeaf(
+          "HloCostAnalysis",
+          CreateHloCostAnalysisCalculator(*hlo_cost_analysis_wrapper),
+          /*enable_cache=*/false));
+  CostAnalysisOptions options;
+  TF_ASSERT_OK_AND_ASSIGN(
+      auto cost_analysis,
+      FakeCostAnalysis::Create(*op_cost_manager, *module, options));
+  CostAnalysisPrefetchIntervalPicker interval_picker(
+      *cost_analysis,
+      /*min_overlap_to_async_copy_ratio=*/1.0,
+      /*preferred_overlap_to_async_copy_ratio=*/2.0,
+      /*max_overlap_to_mem_size_async_copy_ratio=*/4.0,
+      /*mem_size_bytes=*/32);
+
+  const Shape shape = ShapeUtil::MakeShape(F32, {2, 4});
+  const int64_t baseline = interval_picker.PreferredPrefetchStartTime(
+      shape, /*earliest_prefetch_start_time=*/5,
+      /*latest_prefetch_start_time=*/18, /*prefetch_end_time=*/22);
+
+  // Penalize every start time at or after the baseline choice; the picker
+  // should then prefer an earlier, unpenalized start time.
+  interval_picker.SetFragmentationPenalty(
+      [baseline](int64_t start_time, int64_t end_time) {
+        return start_time >= baseline ? 1.0f : 0.0f;
+      },
+      /*weight=*/10.0f);
+  const int64_t penalized = interval_picker.PreferredPrefetchStartTime(
+      shape, /*earliest_prefetch_start_time=*/5,
+      /*latest_prefetch_start_time=*/18, /*prefetch_end_time=*/22);
+  EXPECT_LT(penalized, baseline);
+
+  // Removing the penalty must restore the original behavior exactly.
+  interval_picker.SetFragmentationPenalty(nullptr, 0.0f);
+  EXPECT_EQ(interval_picker.PreferredPrefetchStartTime(
+                shape, /*earliest_prefetch_start_time=*/5,
+                /*latest_prefetch_start_time=*/18, /*prefetch_end_time=*/22),
+            baseline);
 }
 
 TEST_F(CostAnalysisPrefetchIntervalPickerTest, PrefetchIntervalOrderWhile) {
